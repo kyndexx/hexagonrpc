@@ -1,0 +1,14 @@
+[Unit]
+Description=Prepare FastRPC for TB522FU SSC
+After=systemd-modules-load.service systemd-udevd.service
+ConditionArchitecture=arm64
+ConditionPathExists=/etc/tb522fu/board
+ConditionFileNotEmpty=/usr/share/qcom/sm8750/Lenovo/TB522FU/sensors/sns_reg.conf
+ConditionFileNotEmpty=/usr/share/qcom/sm8750/Lenovo/TB522FU/sensors/config/json.lst
+
+[Service]
+Type=oneshot
+ExecCondition=/usr/bin/grep -Fxq lenovo-tb522fu /etc/tb522fu/board
+ExecStart=/usr/bin/modprobe fastrpc
+ExecStart=/usr/bin/sh -ec 'for i in $$(seq 1 50); do if [ -c /dev/fastrpc-adsp-secure ] && [ ! -L /dev/fastrpc-adsp-secure ]; then exit 0; fi; sleep 0.2; done; exit 1'
+TimeoutStartSec=20

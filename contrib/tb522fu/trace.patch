@@ -1,0 +1,90 @@
+--- a/hexagonrpcd/apps_std.c
++++ b/hexagonrpcd/apps_std.c
+@@ -133,8 +133,10 @@
+ 	if (in[1] > inbufs[1].s)
+ 		return AEE_EBADPARM;
+ 	ret = hexagonfs_write(ctx->fds, in[0], in[1], inbufs[1].p);
+-	if (ret < 0)
+-		return AEE_EFAILED;
++	if (ret < 0) {
++		fprintf(stderr,"SSC state write failed %zd\n",ret);
++		return AEE_EFAILED;
++	}
+ 	out[0] = ret;
+ 	out[1] = 0;
+ #ifdef HEXAGONRPC_VERBOSE
+@@ -153,6 +155,7 @@
+ 	if (!inbufs[1].s || ((const char *)inbufs[1].p)[inbufs[1].s - 1])
+ 		return AEE_EBADPARM;
+ 	ret = hexagonfs_unlinkat(ctx->fds, ctx->rootfd, ctx->rootfd, inbufs[1].p);
++	if (ret < 0) fprintf(stderr,"SSC remove error %d\n",ret);
+ #ifdef HEXAGONRPC_VERBOSE
+ 	printf("remove(%s) -> %d\n", (const char *)inbufs[1].p, ret);
+ #endif
+@@ -171,6 +174,7 @@
+ 	    ((const char *)inbufs[2].p)[inbufs[2].s - 1])
+ 		return AEE_EBADPARM;
+ 	ret = hexagonfs_renameat(ctx->fds, ctx->rootfd, inbufs[1].p, inbufs[2].p);
++	if (ret < 0) fprintf(stderr,"SSC rename error %d\n",ret);
+ #ifdef HEXAGONRPC_VERBOSE
+ 	printf("rename(%s, %s) -> %d\n", (const char *)inbufs[1].p,
+ 	       (const char *)inbufs[2].p, ret);
+--- a/hexagonrpcd/hexagonfs.c
++++ b/hexagonrpcd/hexagonfs.c
+@@ -145,6 +145,21 @@
+ 	return ret;
+ }
+ 
++static void track_open(const char *name, int flags, int result)
++{
++	static unsigned counters[20];
++	static int errors;
++	const char *classes[] = {"soc_id", "hw_platform", "platform_version", "platform_subtype_id",
++	    "platform_subtype", "/sys/", "sns_reg_config", "sns_reg_version", "parsed_file_list.csv",
++	    "json.lst", "dynamic_sensors", "icm4x6", "stk6b9", "default_sensors", "qsh_camera", ".json",
++	    "/registry", "/data/", ".so","other"};
++	int i;
++	for (i=0; i<19; i++)
++		if (strstr(name,classes[i])) break;
++	unsigned n=++counters[i];
++	if ((result<0 && ++errors<=50) || n<4 || !(n&(n-1)))
++		fprintf(stderr,"SSC open class=%s count=%u flags=%x result=%d\n",classes[i],n,flags,result);
++}
+ int hexagonfs_openat_flags(struct hexagonfs_fd **fds, int rootfd, int dirfd, const char *name, int flags)
+ {
+ 	struct hexagonfs_fd *fd;
+@@ -208,9 +223,11 @@
+ 	if (ret < 0)
+ 		goto err;
+ 
++	track_open(name,flags,ret);
+ 	return ret;
+ 
+ err:
++	track_open(name,flags,ret);
+ 	destroy_file_descriptor(fd);
+ 
+ 	return ret;
+--- a/hexagonrpcd/listener.c
++++ b/hexagonrpcd/listener.c
+@@ -483,6 +483,7 @@
+ 					       &required, inbufs_len - sizeof(initial_inbufs),
+ 					       inbufs + sizeof(initial_inbufs));
+ 		if (ret || required != inbufs_len) {
++			fprintf(stderr,"SSC extended message failure %d size=%u\n",ret,inbufs_len);
+ 			ret = -1;
+ 			goto err_free_outbufs;
+ 		}
+@@ -583,6 +584,12 @@
+ 	}
+ 
+ 	*result = impl->impl(ifaces[handle]->data, decoded, *returned);
++	static unsigned calls[3][256], failures;
++	if (handle < 3 && method<256) {
++		unsigned n=++calls[handle][method];
++		if (n<3 || !(n&(n-1)) || (*result && ++failures<=50))
++			fprintf(stderr,"SSC rpc h=%u m=%u n=%u result=%u\n",handle,method,n,*result);
++	}
+ 
+ 	return 0;
+ }
